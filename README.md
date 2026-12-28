@@ -1,0 +1,98 @@
+# volvo-selekt-mcp
+
+Read-only MCP server (stdio) for the used-car stock of **Volvo Selekt Belgium**
+(<https://selekt.volvocars.be>), Volvo's official approved-used programme.
+
+The website itself contains no stock: the Angular storefront loads everything from
+the Codeweavers JSON API at `services.codeweavers.net`. This server calls that API
+directly, with a guest token, and returns compact JSON.
+
+## Tools
+
+| Tool | What it does |
+|------|--------------|
+| `search_cars` | Filters: `model`, `fuel` (default `electric`), `price_min`/`price_max`, `year_min` (first registration), `km_max`, `latitude`+`longitude` **or** `postcode`, `radius_km`, `sort`, `include_reserved`, `hide_duplicates`, `max_results`. Each car comes back with `id`/`url`, model/version, the derived `ex30_type`, price, km, first registration, WLTP, battery health, dealer, town and `distance_km`. Likely duplicates get `likely_duplicate_of` and `duplicate_reason`. |
+| `get_car` | Takes an `id`, a `url` or a `reference` UUID. Returns the full equipment list, the `flags` `heat_pump`, `tow_hitch` (`true`/`false`/`"als accessoire"`) and `camera_360` (with the matching equipment lines as `evidence`), `reserved`/`reserved_date`/`no_longer_available`, dealer contact, Car-Pass link and the Volvo Selekt programme warranty text. |
+
+The tools return Dutch messages and field values where they come from the site.
+
+### Derived fields
+
+- **EX30 type.** The API never fills in battery capacity. `ex30_type` is derived
+  from the version text first, then the power (≥400 hp means Twin Motor), then
+  WLTP (≥420 km means Extended Range, ≤370 km means Single Motor). `basis` says
+  which one was used. The kWh figures are estimates: Single Motor ±51 kWh/≈337 km,
+  Extended Range 69 kWh/≈475 km, Twin Motor 69 kWh/≈450 km.
+- **Duplicates.** Some dealer groups (Vermant) list one car at several sites,
+  with a VIN that differs only in the last character. A car counts as a duplicate
+  when the VIN without its last character, the km and the price all match an
+  earlier result, or when the whole VIN matches. With `sort=distance` the closest
+  listing is kept as the original.
+- **Equipment flags** are regex matches on the equipment names (Dutch, English,
+  French, German). If a dealer publishes no equipment list, the flags are `null`
+  (unknown), not `false`.
+- **Warranty.** The API has no warranty per car. `warranty.programme` holds the
+  generic Selekt terms that the site shows on every detail page.
+
+## Install
+
+```bash
+cd ~/Development/volvo-selekt-mcp
+uv sync
+claude mcp add --scope user volvo-selekt -- uv run --quiet --directory ~/Development/volvo-selekt-mcp volvo-selekt-mcp
+```
+
+Environment variables (optional):
+
+- `VOLVO_SELEKT_MIN_INTERVAL`: seconds between requests (default `1.2`, floor `1.0`).
+- `VOLVO_SELEKT_STORE_REFERENCE`: Codeweavers store id (default: Belgian Selekt store).
+
+## Tests
+
+```bash
+uv run pytest                          # offline unit tests
+uv run python scripts/smoke_stdio.py --detail   # live: spawns server over stdio, EVs within 50 km of Berlaar
+```
+
+## How the API works (as found on 2026-12-28)
+
+1. `POST /api/guest/initialise/proposal` with body `{"ApiKey": null}` returns
+   `UserToken` plus `SessionExpiryDetails.ExpiresIn` (1,200,000 ms = 20 min).
+2. Every call sends the headers `X-CW-CustomerToken: <token>` and
+   `X-CW-DigitalRetailStoreReference: 9534a40d-78b1-402b-9db5-49ffb321b868`.
+   The second value comes from the `cw-application-configuration` meta tag of the site.
+3. `POST /api/vehicles/search-with-facets` takes the body
+   `{Page, ResultsPerPage, SortBy, Filters:{Vehicle:{IncludeReservedVehicles, SelectedFacets:{Fuel, Models, OnTheRoadPriceAbove/Below, RegistrationYearAbove, MileagesBelow}}, Location:{Latitude, Longitude, Distance}}}`.
+   The API computes `DistanceFromLocation` itself.
+4. `GET /api/digital-retail-store/<store>/vehicle-details-page/<hash>` returns the
+   details, WLTP, standard equipment and the Selekt content block.
+5. `POST /api/addresses/geolocation/search` with `{"AddressDescription": "2590, Belgium"}`
+   turns a postcode into coordinates.
+6. `GET /api/vehicles/by-reference/<uuid>/accessories` returns dealer accessories. It
+   often answers 404 ("Unknown dealerId"); the server treats that as "no data".
+
+Ad URLs have the form `https://selekt.volvocars.be/nl-BE/store/vehicles/<hash>`.
+The site is a SPA that returns 200 for any path, so these URLs were **not**
+checked in a browser.
+
+## Fragile parts
+
+- **Token flow.** It is not a documented API. If Codeweavers starts requiring an
+  `ApiKey`, a captcha or a cookie for guest initialisation, everything breaks
+  with "Guest token ophalen mislukt". The token is refreshed one minute before
+  it expires and once more on any 401.
+- **Codeweavers dependency.** The store reference, header names and request
+  shape come from the minified storefront bundle. A redeploy can rename facets
+  (for example `MileagesBelow`) without notice. Unknown facet names are probably
+  ignored silently, so the API would return results without that filter. For
+  that reason the server checks price, km, year and radius again on its own side.
+- **Data quality** depends on each dealer: battery kWh is always empty, some
+  dealers publish no equipment (flags then `null`), some put stock numbers in
+  the version text, and WLTP is sometimes missing.
+- **Duplicate heuristic** can miss a duplicate when a dealer changes price or km
+  at one site only, and in theory can flag two different cars with near-identical VINs.
+- **Rate.** The server waits at least 1 s between requests. A search needs one
+  call per 100 results, `get_car` needs one or two.
+
+Downloaded content is treated as untrusted data. It is parsed as JSON and HTML
+is reduced to text. Nothing from the API is executed.
