@@ -25,9 +25,13 @@ The tools return Dutch messages and field values where they come from the site.
   Extended Range 69 kWh/≈475 km, Twin Motor 69 kWh/≈450 km.
 - **Duplicates.** Some dealer groups (Vermant) list one car at several sites,
   with a VIN that differs only in the last character. A car counts as a duplicate
-  when the VIN without its last character, the km and the price all match an
-  earlier result, or when the whole VIN matches. With `sort=distance` the closest
-  listing is kept as the original.
+  of an earlier result when the whole VIN matches (`duplicate_confidence: "zeker"`),
+  or when all of these hold: the VIN matches apart from its last character, the km
+  are within max(250 km, 1 %), and the first-registration dates do not differ.
+  Price, colour and dealer group only set the confidence: `"hoog"` when everything
+  matches, `"middel"` with one weak signal (for example "prijs verschilt"), `"laag"`
+  with more. The signals are in `duplicate_signals`. With `sort=distance` the
+  closest listing is kept as the original.
 - **Equipment flags** are regex matches on the equipment names (Dutch, English,
   French, German). If a dealer publishes no equipment list, the flags are `null`
   (unknown), not `false`.
@@ -119,8 +123,9 @@ host `services.codeweavers.net` is separate and was not affected.
 - **Data quality** depends on each dealer: battery kWh is always empty, some
   dealers publish no equipment (flags then `null`), some put stock numbers in
   the version text, and WLTP is sometimes missing.
-- **Duplicate heuristic** can miss a duplicate when a dealer changes price or km
-  at one site only, and in theory can flag two different cars with near-identical VINs.
+- **Duplicate heuristic** needs a VIN. It misses relistings where the km differ
+  by more than the margin. Two different cars with consecutive VINs are only
+  confused when they also share the km and the registration date.
 - **Rate.** The server waits at least 1 s between requests. A search needs one
   call per 100 results, `get_car` needs one or two.
 
