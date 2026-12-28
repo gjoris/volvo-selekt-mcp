@@ -95,3 +95,15 @@ async def test_postcode_geocoding():
     result = await server.search_cars(postcode="2590", radius_km=5, max_results=1)
     loc = result["location"]
     assert loc and abs(loc["latitude"] - 51.10) < 0.1 and abs(loc["longitude"] - 4.66) < 0.1
+
+
+async def test_store_reference_recovers_from_storefront():
+    """Loads selekt.volvocars.be once (the site is rate limited, so only here)."""
+    client = SelektClient()
+    client.store_reference = "00000000-0000-0000-0000-000000000000"
+    try:
+        data = await client.search({"Page": 1, "ResultsPerPage": 1, "Filters": {"Vehicle": {"SelectedFacets": {}}}})
+    finally:
+        await client.aclose()
+    assert client.store_reference == "9534a40d-78b1-402b-9db5-49ffb321b868"
+    assert data["TotalResults"] > 50
