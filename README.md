@@ -1,5 +1,12 @@
 # volvo-selekt-mcp
 
+[![tests](https://github.com/gjoris/volvo-selekt-mcp/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/gjoris/volvo-selekt-mcp/actions/workflows/tests.yml?query=branch%3Amain)
+[![release](https://github.com/gjoris/volvo-selekt-mcp/actions/workflows/release.yml/badge.svg)](https://github.com/gjoris/volvo-selekt-mcp/actions/workflows/release.yml)
+[![latest release](https://img.shields.io/github/v/release/gjoris/volvo-selekt-mcp)](https://github.com/gjoris/volvo-selekt-mcp/releases/latest)
+[![coverage](https://img.shields.io/badge/coverage-100%25%20line%20%2B%20branch%20(gate)-brightgreen)](CONTRIBUTING.md#how-we-work)
+[![python](https://img.shields.io/badge/python-3.12%2B-blue)](pyproject.toml)
+[![license](https://img.shields.io/github/license/gjoris/volvo-selekt-mcp)](LICENSE)
+
 Read-only MCP server (stdio) for the used-car stock of **Volvo Selekt Belgium**
 (<https://selekt.volvocars.be>), Volvo's official approved-used programme.
 
