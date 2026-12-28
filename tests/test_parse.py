@@ -233,3 +233,33 @@ def test_same_vin_is_certain():
     b["mileage_km"] = 1
     mark_duplicates([a, b])
     assert b["duplicate_confidence"] == "zeker"
+
+
+def test_store_reference_from_storefront_html():
+    import pathlib
+
+    from volvo_selekt_mcp.parse import store_reference_from_html
+
+    html = (pathlib.Path(__file__).parent / "fixtures" / "storefront.html").read_text()
+    assert store_reference_from_html(html) == "11111111-2222-4333-8444-555555555555"
+
+
+def test_store_reference_rejects_bad_input():
+    import base64
+    import json
+    import urllib.parse
+
+    from volvo_selekt_mcp.parse import store_reference_from_html
+
+    def page(content: str) -> str:
+        return f'<meta name="cw-application-configuration" content="{content}"/>'
+
+    def encode(obj) -> str:
+        return base64.b64encode(urllib.parse.quote(json.dumps(obj)).encode()).decode()
+
+    assert store_reference_from_html("<html></html>") is None
+    assert store_reference_from_html(page("!!!not base64!!!")) is None
+    assert store_reference_from_html(page(base64.b64encode(b"%7Bbroken").decode())) is None
+    assert store_reference_from_html(page(encode({"Reference": "../../etc"}))) is None
+    assert store_reference_from_html(page(encode(["Reference"]))) is None
+    assert store_reference_from_html(None) is None

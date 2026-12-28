@@ -19,9 +19,12 @@ from typing import Any
 
 import httpx
 
+from .parse import store_reference_from_html
+
 API_BASE = "https://services.codeweavers.net"
 STORE_REFERENCE = os.environ.get("VOLVO_SELEKT_STORE_REFERENCE", "9534a40d-78b1-402b-9db5-49ffb321b868")
 ORIGIN = "https://selekt.volvocars.be"
+STOREFRONT_URL = ORIGIN + "/nl-BE/store/"
 USER_AGENT = "Mozilla/5.0 (compatible; volvo-selekt-mcp/0.1; read-only)"
 
 
@@ -30,6 +33,16 @@ TOKEN_HINT = "Mogelijk is de guest-tokenflow van Codeweavers gewijzigd; zie READ
 
 class SelektError(RuntimeError):
     pass
+
+
+def _store_looks_unknown(data: Any) -> bool:
+    """True for the empty answer the API gives to an unknown store reference."""
+    if not isinstance(data, dict) or data.get("VehiclesSearched"):
+        return False
+    facets = data.get("FacetCategories")
+    if not isinstance(facets, dict) or not facets:
+        return False
+    return not any(isinstance(f, dict) and f.get("Enabled") for f in facets.values())
 
 
 @dataclass(frozen=True)
@@ -71,16 +84,10 @@ class SelektClient:
             base_url=API_BASE,
             timeout=timeout,
             transport=transport,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Accept": "application/json",
-                "Origin": ORIGIN,
-                "Referer": ORIGIN + "/",
-                "X-CW-DigitalRetailStoreReference": STORE_REFERENCE,
-                "X-CW-ApplicationName": "Storefront",
-                "X-CW-Accept-Language": "nl-BE",
-            },
+            headers={"User-Agent": USER_AGENT},
         )
+        self.store_reference = STORE_REFERENCE
+        self._site_loaded = False
         self._token: str | None = None
         self._token_expires = 0.0
         self._last_request = 0.0
@@ -97,10 +104,22 @@ class SelektClient:
                 await asyncio.sleep(wait)
             self._last_request = time.monotonic()
 
-    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    def _api_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = {
+            "Accept": "application/json",
+            "Origin": ORIGIN,
+            "Referer": ORIGIN + "/",
+            "X-CW-DigitalRetailStoreReference": self.store_reference,
+            "X-CW-ApplicationName": "Storefront",
+            "X-CW-Accept-Language": "nl-BE",
+        }
+        headers.update(extra or {})
+        return headers
+
+    async def _send(self, method: str, path: str, headers: dict[str, str] | None = None, **kwargs: Any) -> httpx.Response:
         await self._throttle()
         try:
-            return await self._http.request(method, path, **kwargs)
+            return await self._http.request(method, path, headers=self._api_headers(headers), **kwargs)
         except httpx.HTTPError as exc:
             raise SelektError(f"Netwerkfout naar Codeweavers: {exc.__class__.__name__}") from exc
 
@@ -151,7 +170,39 @@ class SelektClient:
     # ------------------------------------------------------------------ API calls
 
     async def search(self, body: dict) -> dict:
-        return await self.request("POST", "/api/vehicles/search-with-facets", json=body)
+        data = await self.request("POST", "/api/vehicles/search-with-facets", json=body)
+        if _store_looks_unknown(data):
+            await self.refresh_store_reference()
+            data = await self.request("POST", "/api/vehicles/search-with-facets", json=body)
+        return data
+
+    async def refresh_store_reference(self) -> str:
+        """Re-read the store reference from the storefront page.
+
+        The API does not reject an unknown store reference: it returns an
+        empty result with every facet disabled. Then the reference in the
+        page's cw-application-configuration meta tag is the source of truth.
+        The website is behind a CloudFront rate limit, so it is loaded at
+        most once per process.
+        """
+        if self._site_loaded:
+            raise SelektError(
+                f"De store-referentie {self.store_reference} geeft geen stock, en de site is al eens herladen. "
+                "Zet VOLVO_SELEKT_STORE_REFERENCE of zie README, 'Fragile parts'."
+            )
+        self._site_loaded = True
+        await self._throttle()
+        try:
+            resp = await self._http.get(STOREFRONT_URL, headers={"Accept": "text/html"})
+        except httpx.HTTPError as exc:
+            raise SelektError(f"Storefront laden mislukt: {exc.__class__.__name__}") from exc
+        if resp.status_code != 200:
+            raise SelektError(f"Storefront laden mislukt (HTTP {resp.status_code}; {error_detail(resp)})")
+        reference = store_reference_from_html(resp.text)
+        if not reference:
+            raise SelektError("Geen store-referentie gevonden in de storefront-pagina")
+        self.store_reference = reference
+        return reference
 
     async def geocode(self, query: str) -> dict | None:
         data = await self.request("POST", "/api/addresses/geolocation/search", json={"AddressDescription": query})
@@ -162,7 +213,7 @@ class SelektClient:
 
     async def vehicle_details_page(self, vehicle_hash: str) -> dict | None:
         return await self.request(
-            "GET", f"/api/digital-retail-store/{STORE_REFERENCE}/vehicle-details-page/{vehicle_hash}", allow_404=True
+            "GET", f"/api/digital-retail-store/{self.store_reference}/vehicle-details-page/{vehicle_hash}", allow_404=True
         )
 
     async def vehicle_by_reference(self, reference: str) -> dict | None:
