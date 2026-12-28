@@ -72,3 +72,46 @@ async def test_missing_token_raises():
     with pytest.raises(SelektError, match="token"):
         await client.search({})
     await client.aclose()
+
+
+async def test_token_failure_names_status_and_codeweavers_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            401,
+            json={"Error": {"UserMessage": "Not allowed", "TechnicalMessage": "ApiKey required", "Code": "11020"}},
+        )
+
+    client = make_client(handler)
+    client.min_interval = 0.0
+    with pytest.raises(SelektError) as info:
+        await client.search({})
+    message = str(info.value)
+    assert "HTTP 401" in message and "11020" in message and "ApiKey required" in message
+    assert "README" in message
+    await client.aclose()
+
+
+async def test_token_failure_reports_plutus_style_errors_and_plain_bodies():
+    def plutus(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"UserToken": "", "HasError": True,
+                                         "Errors": [{"TechnicalMessage": "No credentials provided", "Code": "110016"}]})
+
+    client = make_client(plutus)
+    client.min_interval = 0.0
+    with pytest.raises(SelektError, match="110016.*No credentials provided"):
+        await client.search({})
+    await client.aclose()
+
+    client = make_client(lambda r: httpx.Response(429, text="079c69a5-38d3-43fb-b986-c0e06cc5bb44"))
+    client.min_interval = 0.0
+    with pytest.raises(SelektError, match="HTTP 429.*079c69a5"):
+        await client.search({})
+    await client.aclose()
+
+
+async def test_new_guest_session_returns_token_and_lifetime():
+    client = make_client(lambda r: httpx.Response(200, json={"UserToken": "t", "SessionExpiryDetails": {"ExpiresIn": 1200000}}))
+    client.min_interval = 0.0
+    session = await client.new_guest_session()
+    assert session.token == "t" and session.expires_in_s == 1200.0
+    await client.aclose()
