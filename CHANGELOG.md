@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-28
+
 ### Added
 - `search_cars`: search the Volvo Selekt Belgium stock by model, fuel, price,
   first registration, km, and coordinates or postcode with a radius. It returns
@@ -24,4 +26,5 @@ All notable changes to this project are documented here. The format follows
 - BDD scenarios for both tools, and a 100 % line and branch coverage gate.
 - MIT license, contributing guide and a tag-driven release workflow.
 
-[Unreleased]: https://github.com/gjoris/volvo-selekt-mcp/commits/main
+[Unreleased]: https://github.com/gjoris/volvo-selekt-mcp/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/gjoris/volvo-selekt-mcp/releases/tag/v1.0.0
