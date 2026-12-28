@@ -9,6 +9,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from . import __version__
 from .client import SelektClient
 from .parse import accessories_list, mark_duplicates, summarize_detail, summarize_result
 
@@ -27,6 +28,7 @@ PAGE_SIZE = 100
 
 mcp = MCPServer(
     name="volvo-selekt",
+    version=__version__,
     log_level="WARNING",
     instructions=(
         "Read-only toegang tot de stock van Volvo Selekt België (officiële Volvo-occasions). "
