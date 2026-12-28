@@ -186,13 +186,10 @@ def _dealer_group(dealer: str | None) -> str | None:
 def _duplicate_signals(original: dict, car: dict) -> list[str] | None:
     """Signals that ``car`` is a relisting of ``original``, or None if it is not.
 
-    Required: the VIN without its last character matches, the first-registration
-    dates do not contradict each other and the km are within max(250 km, 1 %).
-    Everything else only lowers the confidence.
+    The caller only pairs cars whose VIN matches apart from the last character.
+    Also required: the first-registration dates do not contradict each other and
+    the km are within max(250 km, 1 %). Everything else only lowers the confidence.
     """
-    stem = _vin_stem(car.get("vin"))
-    if not stem or stem != _vin_stem(original.get("vin")):
-        return None
     km_a, km_b = original.get("mileage_km"), car.get("mileage_km")
     if km_a is None or km_b is None or abs(km_a - km_b) > max(250, 0.01 * max(km_a, km_b)):
         return None
