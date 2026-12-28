@@ -73,7 +73,7 @@ uv run python scripts/smoke_stdio.py --detail   # live: spawns server over stdio
 
 Ad URLs have the form `https://selekt.volvocars.be/nl-BE/store/all/vehicles/<hash>`
 (Angular route `<searchSlug>/vehicles/:vehicleHash` under base href `/nl-BE/store/`,
-default slug `all`). The website sits behind a CloudFront rate limit: too many page
+default slug `all`). Checked in a browser on 2026-12-28. The website sits behind a CloudFront rate limit: too many page
 loads from one IP return HTTP 429 with only a request id (a UUID) as body. The API
 host `services.codeweavers.net` is separate and was not affected.
 
