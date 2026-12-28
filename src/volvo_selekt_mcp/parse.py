@@ -175,34 +175,79 @@ def _vin_stem(vin: str | None) -> str | None:
     return vin[:-1].upper()
 
 
+def _dealer_group(dealer: str | None) -> str | None:
+    return dealer.split()[0].lower() if dealer and dealer.split() else None
+
+
+def _duplicate_signals(original: dict, car: dict) -> list[str] | None:
+    """Signals that ``car`` is a relisting of ``original``, or None if it is not.
+
+    Required: the VIN without its last character matches, the first-registration
+    dates do not contradict each other and the km are within max(250 km, 1 %).
+    Everything else only lowers the confidence.
+    """
+    stem = _vin_stem(car.get("vin"))
+    if not stem or stem != _vin_stem(original.get("vin")):
+        return None
+    km_a, km_b = original.get("mileage_km"), car.get("mileage_km")
+    if km_a is None or km_b is None or abs(km_a - km_b) > max(250, 0.01 * max(km_a, km_b)):
+        return None
+    reg_a, reg_b = original.get("first_registration"), car.get("first_registration")
+    if reg_a and reg_b and reg_a != reg_b:
+        return None
+    signals = ["VIN op laatste teken na gelijk"]
+    signals.append("zelfde km" if km_a == km_b else "km bijna gelijk")
+    signals.append("zelfde inschrijving" if reg_a and reg_b else "inschrijving onbekend")
+    signals.append("zelfde prijs" if original.get("price_eur") == car.get("price_eur") else "prijs verschilt")
+    if original.get("colour") and car.get("colour"):
+        signals.append("zelfde kleur" if original["colour"] == car["colour"] else "andere kleur")
+    group_a, group_b = _dealer_group(original.get("dealer")), _dealer_group(car.get("dealer"))
+    if group_a and group_b:
+        signals.append("zelfde dealergroep" if group_a == group_b else "andere dealergroep")
+    return signals
+
+
+_WEAK_SIGNALS = {"km bijna gelijk", "inschrijving onbekend", "prijs verschilt", "andere kleur", "andere dealergroep"}
+
+
 def mark_duplicates(cars: list[dict]) -> list[dict]:
     """Flag likely duplicate listings in place.
 
     Some dealer groups (seen at Vermant) list the same car at several sites,
-    with a VIN that differs only in the last character. We treat cars as the
-    same when the VIN minus its last character, the mileage and the price all
-    match (or when the full VIN matches). The first one in the list (closest
-    when sorted by distance) is kept as the original.
+    with a VIN that differs only in the last character. The first car in the
+    list (closest when sorted by distance) is kept as the original. Each
+    duplicate gets ``duplicate_signals`` and ``duplicate_confidence``:
+    "zeker" (same VIN), "hoog" (no weak signal), "middel" (one) or "laag".
     """
-    seen: dict[tuple, dict] = {}
+    by_vin: dict[str, dict] = {}
+    by_stem: dict[str, list[dict]] = {}
     for car in cars:
         car["likely_duplicate_of"] = None
-        keys = []
-        if car.get("vin"):
-            keys.append(("vin", car["vin"].upper()))
-        stem = _vin_stem(car.get("vin"))
-        if stem and car.get("mileage_km") is not None:
-            keys.append(("stem", stem, car.get("mileage_km"), car.get("price_eur")))
-        original = next((seen[k] for k in keys if k in seen), None)
-        if original is not None:
-            car["likely_duplicate_of"] = original.get("id")
-            reason = "zelfde VIN" if original.get("vin", "").upper() == (car.get("vin") or "").upper() else (
-                "VIN verschilt enkel in laatste teken, zelfde km en prijs"
-            )
-            car["duplicate_reason"] = f"{reason} als {original.get('dealer')} ({original.get('vin')})"
+        car["duplicate_confidence"] = None
+        car["duplicate_signals"] = []
+        vin = (car.get("vin") or "").upper()
+        match, signals, confidence = None, None, None
+        if vin and vin in by_vin:
+            match, signals, confidence = by_vin[vin], ["zelfde VIN"], "zeker"
         else:
-            for key in keys:
-                seen[key] = car
+            for candidate in by_stem.get(_vin_stem(vin) or "", []):
+                found = _duplicate_signals(candidate, car)
+                if found is not None:
+                    weak = sum(1 for s in found if s in _WEAK_SIGNALS)
+                    match, signals = candidate, found
+                    confidence = "hoog" if weak == 0 else "middel" if weak == 1 else "laag"
+                    break
+        if match is not None and signals is not None:
+            car["likely_duplicate_of"] = match.get("id")
+            car["duplicate_confidence"] = confidence
+            car["duplicate_signals"] = signals
+            car["duplicate_reason"] = f"{', '.join(signals)}: zelfde wagen als {match.get('dealer')} ({match.get('vin')})"
+            continue
+        if vin:
+            by_vin[vin] = car
+            stem = _vin_stem(vin)
+            if stem:
+                by_stem.setdefault(stem, []).append(car)
     return cars
 
 

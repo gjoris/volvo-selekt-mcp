@@ -180,3 +180,56 @@ def test_search_result_tow_hint_from_version_and_options():
     raw["Vehicle"]["Physical"]["EquipmentOptions"] = [{"Name": "Trekhaak (als accessoire)", "IsStandard": False}]
     assert summarize_result(raw)["tow_hitch_hint"] == "als accessoire"
     assert summarize_result(result())["tow_hitch_hint"] is None
+
+
+def _pair(**changes):
+    a = summarize_result(result(vin="YV12ZEL93RS050585", dealer="Vermant Antwerpen"))
+    b = summarize_result(result(vin="YV12ZEL93RS050580", dealer="Vermant Antwerpen Noord"))
+    a["colour"] = b["colour"] = "Cloud Blue"
+    b.update(changes)
+    return mark_duplicates([a, b])
+
+
+def test_duplicate_when_price_changed_at_one_site():
+    _, b = _pair(price_eur=32900.0)
+    assert b["likely_duplicate_of"] is not None
+    assert b["duplicate_confidence"] == "middel"
+    assert "prijs verschilt" in b["duplicate_signals"]
+
+
+def test_duplicate_with_small_mileage_difference():
+    _, b = _pair(mileage_km=43600)
+    assert b["likely_duplicate_of"] is not None
+    assert "km bijna gelijk" in b["duplicate_signals"]
+
+
+def test_exact_match_is_high_confidence():
+    _, b = _pair()
+    assert b["duplicate_confidence"] == "hoog"
+    assert {"VIN op laatste teken na gelijk", "zelfde km", "zelfde prijs", "zelfde kleur", "zelfde dealergroep"} <= set(b["duplicate_signals"])
+
+
+def test_near_vin_with_different_mileage_is_not_a_duplicate():
+    _, b = _pair(mileage_km=12000)
+    assert b["likely_duplicate_of"] is None
+    assert b["duplicate_confidence"] is None and b["duplicate_signals"] == []
+
+
+def test_near_vin_with_other_registration_date_is_not_a_duplicate():
+    _, b = _pair(first_registration="2024-09-01")
+    assert b["likely_duplicate_of"] is None
+
+
+def test_other_colour_or_group_lowers_confidence():
+    _, b = _pair(colour="Onyx Black", dealer="Andere Garage")
+    assert b["likely_duplicate_of"] is not None
+    assert b["duplicate_confidence"] == "laag"
+    assert "andere kleur" in b["duplicate_signals"]
+
+
+def test_same_vin_is_certain():
+    a = summarize_result(result())
+    b = summarize_result(result())
+    b["mileage_km"] = 1
+    mark_duplicates([a, b])
+    assert b["duplicate_confidence"] == "zeker"
