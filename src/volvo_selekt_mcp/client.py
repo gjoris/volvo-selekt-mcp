@@ -1,0 +1,136 @@
+"""HTTP client for the Codeweavers API behind selekt.volvocars.be.
+
+* Guest token: POST /api/guest/initialise/proposal with {"ApiKey": null}
+  returns a UserToken valid for ~20 minutes. It is sent as X-CW-CustomerToken.
+  We refresh it a minute before expiry and once more on any 401.
+* Every request carries X-CW-DigitalRetailStoreReference, the id of the
+  Belgian Volvo Selekt store (read from the page's cw-application-configuration
+  meta tag on 2026-12-28).
+* All requests share one throttle: at least ``min_interval`` seconds apart.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from typing import Any
+
+import httpx
+
+API_BASE = "https://services.codeweavers.net"
+STORE_REFERENCE = os.environ.get("VOLVO_SELEKT_STORE_REFERENCE", "9534a40d-78b1-402b-9db5-49ffb321b868")
+ORIGIN = "https://selekt.volvocars.be"
+USER_AGENT = "Mozilla/5.0 (compatible; volvo-selekt-mcp/0.1; read-only)"
+
+
+class SelektError(RuntimeError):
+    pass
+
+
+class SelektClient:
+    def __init__(self, min_interval: float | None = None, timeout: float = 30.0, transport: Any = None) -> None:
+        interval = float(os.environ.get("VOLVO_SELEKT_MIN_INTERVAL", "1.2")) if min_interval is None else min_interval
+        self.min_interval = max(1.0, interval)
+        self._http = httpx.AsyncClient(
+            base_url=API_BASE,
+            timeout=timeout,
+            transport=transport,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": "application/json",
+                "Origin": ORIGIN,
+                "Referer": ORIGIN + "/",
+                "X-CW-DigitalRetailStoreReference": STORE_REFERENCE,
+                "X-CW-ApplicationName": "Storefront",
+                "X-CW-Accept-Language": "nl-BE",
+            },
+        )
+        self._token: str | None = None
+        self._token_expires = 0.0
+        self._last_request = 0.0
+        self._throttle_lock = asyncio.Lock()
+        self._token_lock = asyncio.Lock()
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def _throttle(self) -> None:
+        async with self._throttle_lock:
+            wait = self._last_request + self.min_interval - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_request = time.monotonic()
+
+    async def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        await self._throttle()
+        try:
+            return await self._http.request(method, path, **kwargs)
+        except httpx.HTTPError as exc:
+            raise SelektError(f"Netwerkfout naar Codeweavers: {exc.__class__.__name__}") from exc
+
+    async def _ensure_token(self, force: bool = False) -> str:
+        async with self._token_lock:
+            if not force and self._token and time.monotonic() < self._token_expires:
+                return self._token
+            resp = await self._send("POST", "/api/guest/initialise/proposal", json={"ApiKey": None})
+            if resp.status_code != 200:
+                raise SelektError(f"Guest token ophalen mislukt (HTTP {resp.status_code})")
+            data = resp.json()
+            token = data.get("UserToken") or data.get("SessionToken") if isinstance(data, dict) else None
+            if not isinstance(token, str) or not token:
+                raise SelektError("Guest token ontbreekt in antwoord")
+            expires_ms = (data.get("SessionExpiryDetails") or {}).get("ExpiresIn")
+            lifetime = expires_ms / 1000 if isinstance(expires_ms, (int, float)) and expires_ms > 0 else 1200
+            self._token = token
+            self._token_expires = time.monotonic() + max(30.0, lifetime - 60)
+            return token
+
+    async def request(self, method: str, path: str, *, allow_404: bool = False, **kwargs: Any) -> Any:
+        token = await self._ensure_token()
+        for attempt in range(2):
+            headers = {"X-CW-CustomerToken": token}
+            resp = await self._send(method, path, headers=headers, **kwargs)
+            if resp.status_code == 401 and attempt == 0:
+                token = await self._ensure_token(force=True)
+                continue
+            if resp.status_code == 404 and allow_404:
+                return None
+            if resp.status_code >= 400:
+                message = ""
+                try:
+                    message = str((resp.json().get("Error") or {}).get("TechnicalMessage") or "")[:300]
+                except (ValueError, AttributeError):
+                    pass
+                raise SelektError(f"HTTP {resp.status_code} op {path}: {message}".strip())
+            try:
+                return resp.json()
+            except ValueError as exc:
+                raise SelektError(f"Geen geldige JSON van {path}") from exc
+        raise SelektError("Authenticatie bleef mislukken")
+
+    # ------------------------------------------------------------------ API calls
+
+    async def search(self, body: dict) -> dict:
+        return await self.request("POST", "/api/vehicles/search-with-facets", json=body)
+
+    async def geocode(self, query: str) -> dict | None:
+        data = await self.request("POST", "/api/addresses/geolocation/search", json={"AddressDescription": query})
+        results = data.get("Results") if isinstance(data, dict) else None
+        if results and isinstance(results[0], dict):
+            return results[0]
+        return None
+
+    async def vehicle_details_page(self, vehicle_hash: str) -> dict | None:
+        return await self.request(
+            "GET", f"/api/digital-retail-store/{STORE_REFERENCE}/vehicle-details-page/{vehicle_hash}", allow_404=True
+        )
+
+    async def vehicle_by_reference(self, reference: str) -> dict | None:
+        return await self.request("GET", f"/api/vehicles/by-reference/{reference}", allow_404=True)
+
+    async def accessories(self, reference: str) -> Any:
+        try:
+            return await self.request("GET", f"/api/vehicles/by-reference/{reference}/accessories", allow_404=True)
+        except SelektError:
+            return None
