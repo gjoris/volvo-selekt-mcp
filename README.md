@@ -71,9 +71,11 @@ uv run python scripts/smoke_stdio.py --detail   # live: spawns server over stdio
 6. `GET /api/vehicles/by-reference/<uuid>/accessories` returns dealer accessories. It
    often answers 404 ("Unknown dealerId"); the server treats that as "no data".
 
-Ad URLs have the form `https://selekt.volvocars.be/nl-BE/store/vehicles/<hash>`.
-The site is a SPA that returns 200 for any path, so these URLs were **not**
-checked in a browser.
+Ad URLs have the form `https://selekt.volvocars.be/nl-BE/store/all/vehicles/<hash>`
+(Angular route `<searchSlug>/vehicles/:vehicleHash` under base href `/nl-BE/store/`,
+default slug `all`). The website sits behind a CloudFront rate limit: too many page
+loads from one IP return HTTP 429 with only a request id (a UUID) as body. The API
+host `services.codeweavers.net` is separate and was not affected.
 
 ## Fragile parts
 
