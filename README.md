@@ -59,6 +59,10 @@ Environment variables (optional):
 
 - `VOLVO_SELEKT_MIN_INTERVAL`: seconds between requests (default `1.2`, floor `1.0`).
 - `VOLVO_SELEKT_STORE_REFERENCE`: Codeweavers store id (default: Belgian Selekt store).
+  If the API returns the "unknown store" answer (no vehicles searched, every facet
+  disabled), the server reads the current id once from the `cw-application-configuration`
+  meta tag of the storefront page (base64 of URL-encoded JSON, key `Reference`) and
+  retries. It loads the website at most once per process because of the rate limit.
 
 ## Tests
 
