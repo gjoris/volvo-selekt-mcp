@@ -115,3 +115,86 @@ async def test_new_guest_session_returns_token_and_lifetime():
     session = await client.new_guest_session()
     assert session.token == "t" and session.expires_in_s == 1200.0
     await client.aclose()
+
+
+def _store_aware_handler(pages: list[str], site_status: int = 200):
+    import pathlib
+
+    fixture = (pathlib.Path(__file__).parent / "fixtures" / "storefront.html").read_text()
+    good = "11111111-2222-4333-8444-555555555555"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "selekt.volvocars.be":
+            pages.append(str(request.url))
+            assert "X-CW-CustomerToken" not in request.headers
+            return httpx.Response(site_status, text=fixture if site_status == 200 else "079c69a5")
+        if request.url.path == "/api/guest/initialise/proposal":
+            return httpx.Response(200, json={"UserToken": "t"})
+        if request.headers["X-CW-DigitalRetailStoreReference"] == good:
+            return httpx.Response(200, json={"TotalResults": 5, "VehiclesSearched": 900,
+                                             "FacetCategories": {"Fuel": {"Enabled": True}}, "Results": []})
+        return httpx.Response(200, json={"TotalResults": 0, "VehiclesSearched": 0,
+                                         "FacetCategories": {"Fuel": {"Enabled": False}, "Model": {"Enabled": False}}})
+
+    return handler
+
+
+async def test_unknown_store_reference_is_refreshed_from_site_once():
+    pages: list[str] = []
+    client = make_client(_store_aware_handler(pages))
+    client.min_interval = 0.0
+    client.store_reference = "00000000-0000-0000-0000-000000000000"
+    data = await client.search({})
+    assert data["TotalResults"] == 5
+    assert client.store_reference == "11111111-2222-4333-8444-555555555555"
+    assert pages == ["https://selekt.volvocars.be/nl-BE/store/"]
+
+    client.store_reference = "00000000-0000-0000-0000-000000000000"
+    with pytest.raises(SelektError, match="store-referentie"):
+        await client.search({})
+    assert len(pages) == 1  # the website is rate limited: load it at most once per process
+    await client.aclose()
+
+
+async def test_store_refresh_reports_site_errors():
+    client = make_client(_store_aware_handler([], site_status=429))
+    client.min_interval = 0.0
+    client.store_reference = "00000000-0000-0000-0000-000000000000"
+    with pytest.raises(SelektError, match="HTTP 429"):
+        await client.search({})
+    await client.aclose()
+
+
+async def test_valid_store_with_zero_results_is_not_refreshed():
+    pages: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "selekt.volvocars.be":
+            pages.append(str(request.url))
+        if request.url.path == "/api/guest/initialise/proposal":
+            return httpx.Response(200, json={"UserToken": "t"})
+        return httpx.Response(200, json={"TotalResults": 0, "VehiclesSearched": 927,
+                                         "FacetCategories": {"Fuel": {"Enabled": True}}})
+
+    client = make_client(handler)
+    client.min_interval = 0.0
+    assert (await client.search({}))["TotalResults"] == 0
+    assert pages == []
+    await client.aclose()
+
+
+async def test_vehicle_details_page_uses_current_store_reference():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/guest/initialise/proposal":
+            return httpx.Response(200, json={"UserToken": "t"})
+        seen.append(request.url.path)
+        return httpx.Response(200, json={})
+
+    client = make_client(handler)
+    client.min_interval = 0.0
+    client.store_reference = "abc"
+    await client.vehicle_details_page("HASH")
+    assert seen == ["/api/digital-retail-store/abc/vehicle-details-page/HASH"]
+    await client.aclose()

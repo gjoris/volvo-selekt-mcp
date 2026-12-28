@@ -6,8 +6,12 @@ type-checked and copied. Nothing is ever evaluated or executed.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import html
+import json
 import re
+import urllib.parse
 from html.parser import HTMLParser
 from typing import Any
 
@@ -477,3 +481,26 @@ def accessories_list(payload: Any) -> list[dict]:
             if name:
                 out.append({"name": name[:200], "source": "accessories"})
     return out
+
+
+# --------------------------------------------------------------------------- storefront config
+
+_CONFIG_META = re.compile(r'<meta\s+name="cw-application-configuration"\s+content="([A-Za-z0-9+/=]+)"', re.I)
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+
+
+def store_reference_from_html(page: str | None) -> str | None:
+    """Store reference from the storefront's cw-application-configuration meta tag.
+
+    The tag holds base64 of a URL-encoded JSON object. The page is untrusted:
+    it is only searched with a regex and decoded as data, never executed.
+    """
+    match = _CONFIG_META.search(page or "")
+    if not match:
+        return None
+    try:
+        config = json.loads(urllib.parse.unquote(base64.b64decode(match.group(1), validate=True).decode("utf-8")))
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    reference = config.get("Reference") if isinstance(config, dict) else None
+    return reference if isinstance(reference, str) and _UUID.match(reference) else None
