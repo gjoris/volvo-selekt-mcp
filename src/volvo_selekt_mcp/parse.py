@@ -148,6 +148,16 @@ def summarize_result(result: dict) -> dict:
         "battery_health_pct": _num(_get(physical, "EnvironmentalData", "Battery", "Health", "Percentage")),
         "colour": _str(_get(physical, "ExteriorColour", "Description")),
         "reserved": physical.get("IsReserved") if isinstance(physical.get("IsReserved"), bool) else None,
+        # Quick hint from version text and dealer options in the search payload; None = not mentioned
+        # (the search payload has no full equipment list, so None does not mean "no tow hitch").
+        "tow_hitch_hint": _best_tow(
+            [tow_hitch_from_text(variant)]
+            + [
+                _tow_kind(str(o.get("Name") or ""), "options")
+                for o in physical.get("EquipmentOptions") or []
+                if isinstance(o, dict)
+            ]
+        ),
         "dealer": _str(retailer.get("Name")),
         "town": _str(_get(retailer, "Address", "TownCity")),
         "postcode": _str(_get(retailer, "Address", "Postcode")),
@@ -226,8 +236,40 @@ def html_to_text(raw: str | None) -> str | None:
 
 HEAT_PUMP = re.compile(r"warmtepomp|heat ?pump|pompe [àa] chaleur|w[äa]rmepumpe", re.I)
 TOW_HITCH = re.compile(r"trekhaak|trekhaak|towbar|tow ?bar|tow ?hitch|towing|attelage|anh[äa]ngerkupplung", re.I)
-ACCESSORY = re.compile(r"accessoire|accessory|optie achteraf|dealer.?fit", re.I)
+ACCESSORY = re.compile(r"accessoire|accessory|achteraf|dealer.?fit", re.I)
+PREPARATION = re.compile(r"voorbereiding|voorbereid|pr[ée]paration|pr[ée]vu pour|prepared|vorbereitung", re.I)
 CAMERA_360 = re.compile(r"360", re.I)
+
+
+def _tow_rank(value: bool | str | None) -> int:
+    """Order of tow-hitch evidence: a fitted hitch beats an accessory beats a preparation."""
+    return {"voorbereiding": 1, "als accessoire": 2}.get(value, 3) if isinstance(value, str) else (3 if value else 0)
+
+
+def _tow_kind(text: str, source: str = "") -> bool | str | None:
+    """Classify one text that may mention a tow hitch; None when it doesn't."""
+    if not TOW_HITCH.search(text):
+        return None
+    if PREPARATION.search(text):
+        return "voorbereiding"
+    if ACCESSORY.search(text) or source == "accessories":
+        return "als accessoire"
+    return True
+
+
+def tow_hitch_from_text(text: str | None) -> bool | str | None:
+    """Tow hitch mentioned in free text such as the version ("... + TREKHAAK").
+
+    A "+" in the version lists equipment of that car (seen at Vermant, Rutten,
+    Automobilia on 2026-12-28), so it counts as fitted unless the text itself
+    says accessory or preparation.
+    """
+    return _tow_kind(text) if text else None
+
+
+def _best_tow(values: list[bool | str | None]) -> bool | str | None:
+    found = [v for v in values if v is not None]
+    return max(found, key=_tow_rank) if found else None
 
 
 def equipment_flags(items: list[dict]) -> dict:
@@ -239,24 +281,22 @@ def equipment_flags(items: list[dict]) -> dict:
     if not items:
         return {"heat_pump": None, "tow_hitch": None, "camera_360": None, "evidence": {}}
     evidence: dict[str, list[str]] = {"heat_pump": [], "tow_hitch": [], "camera_360": []}
-    tow_accessory = False
+    tow_kinds: list[bool | str | None] = []
     for item in items:
         name = item.get("name") or ""
         source = item.get("source") or ""
         if HEAT_PUMP.search(name):
             evidence["heat_pump"].append(name)
-        if TOW_HITCH.search(name):
+        kind = _tow_kind(name, source)
+        if kind is not None:
             evidence["tow_hitch"].append(name)
-            if ACCESSORY.search(name) or source == "accessories":
-                tow_accessory = True
+            tow_kinds.append(kind)
         if CAMERA_360.search(name) and re.search(r"camera|cam|view|zicht|surround", name, re.I):
             evidence["camera_360"].append(name)
-    tow: bool | str = bool(evidence["tow_hitch"])
-    if tow and tow_accessory:
-        tow = "als accessoire"
+    tow = _best_tow(tow_kinds)
     return {
         "heat_pump": bool(evidence["heat_pump"]),
-        "tow_hitch": tow,
+        "tow_hitch": tow if tow is not None else False,
         "camera_360": bool(evidence["camera_360"]),
         "evidence": {k: v for k, v in evidence.items() if v},
     }
@@ -292,6 +332,7 @@ def summarize_detail(vdp: dict, accessories: list[dict] | None = None) -> dict:
     base["wltp_city_km"] = _int(_get(env, "Battery", "RangeConsumption", "City"))
     base["consumption_kwh_100km"] = _num(_get(env, "Battery", "EnergyConsumption", "Combined"))
     base.pop("distance_km", None)
+    base.pop("tow_hitch_hint", None)
     if base.get("ex30_type"):
         spec = details.get("Specification") or {}
         base["ex30_type"] = ex30_type(base["model"], base["version"], wltp, _num(spec.get("BrakeHorsePower")))
@@ -305,6 +346,13 @@ def summarize_detail(vdp: dict, accessories: list[dict] | None = None) -> dict:
     for acc in accessories or []:
         if acc["name"].lower() not in names:
             equipment.append(acc)
+
+    flags = equipment_flags(equipment)
+    version_tow = tow_hitch_from_text(base.get("version"))
+    if version_tow is not None:
+        flags["evidence"].setdefault("tow_hitch", []).append(f"versie: {base['version']}")
+        if flags["tow_hitch"] is None or _tow_rank(version_tow) > _tow_rank(flags["tow_hitch"]):
+            flags["tow_hitch"] = version_tow
 
     features = {}
     for feature in _get(details, "Marketing", "Features", default=[]) or []:
@@ -341,7 +389,7 @@ def summarize_detail(vdp: dict, accessories: list[dict] | None = None) -> dict:
             "interior": _str(_get(physical, "InteriorColour", "Description")),
             "vat_status": _str(physical.get("VatStatus")),
             "date_in_stock": _date(physical.get("DateRetailerReceivedVehicle")),
-            "flags": equipment_flags(equipment),
+            "flags": flags,
             "equipment": [e["name"] + (" (accessoire)" if e["source"] == "accessories" else "") for e in equipment],
             "features": features,
             "dealer_address": ", ".join(
