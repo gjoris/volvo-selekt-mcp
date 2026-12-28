@@ -31,6 +31,15 @@ The tools return Dutch messages and field values where they come from the site.
 - **Equipment flags** are regex matches on the equipment names (Dutch, English,
   French, German). If a dealer publishes no equipment list, the flags are `null`
   (unknown), not `false`.
+- **Tow hitch** (`tow_hitch`) is `true` (fitted), `"als accessoire"` (dealer
+  accessory or fitted afterwards), `"voorbereiding"` (only prepared for one) or
+  `false`. The equipment list, the dealer options and the version text are all
+  checked; a fitted hitch wins over an accessory, which wins over a preparation.
+  Dealers often list extras in the version ("+ TREKHAAK", "| Trekhaak |"); that
+  counts as fitted. `search_cars` already returns `tow_hitch_hint` from the version
+  text and dealer options in the search payload (`null` = not mentioned, which does
+  not prove there is none). On 2026-12-28, of 500 cars: 52 fitted, 17 accessory,
+  8 preparation.
 - **Warranty.** The API has no warranty per car. `warranty.programme` holds the
   generic Selekt terms that the site shows on every detail page.
 
