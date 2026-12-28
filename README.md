@@ -67,10 +67,22 @@ Environment variables (optional):
 ## Tests
 
 ```bash
-uv run pytest                                   # offline unit tests
-uv run pytest -m live                           # live contract tests against Codeweavers (~15 s)
+uv run pytest                                   # offline: unit + BDD, fails below 100 % line and branch coverage
+uv run pytest -m live --no-cov                  # live contract tests against Codeweavers (~15 s)
 uv run python scripts/smoke_stdio.py --detail   # live: spawns server over stdio, EVs within 50 km of Berlaar
 ```
+
+The offline suite has three layers:
+
+- **BDD scenarios** (`tests/features/*.feature`, steps in `tests/test_bdd.py`) describe
+  the two tools from a buyer's point of view: radius and postcode search, filters,
+  duplicates, paging, sorting, invalid input, equipment flags, reservations and
+  warranty. They run against `tests/fake_codeweavers.py`, an in-memory API with a
+  small stock shaped like the real payloads.
+- **Unit tests** (`tests/test_parse.py`, `tests/test_client.py`, `tests/test_edges.py`)
+  cover parsing, the token flow, the throttle, error messages and odd payloads.
+- **Coverage gate:** `pytest` fails when line or branch coverage of
+  `src/volvo_selekt_mcp` drops below 100 %. Nothing is excluded with `pragma: no cover`.
 
 The live contract tests (`tests/test_live.py`) check what the server depends on:
 
