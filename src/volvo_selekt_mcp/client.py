@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -24,8 +25,42 @@ ORIGIN = "https://selekt.volvocars.be"
 USER_AGENT = "Mozilla/5.0 (compatible; volvo-selekt-mcp/0.1; read-only)"
 
 
+TOKEN_HINT = "Mogelijk is de guest-tokenflow van Codeweavers gewijzigd; zie README, 'Fragile parts'."
+
+
 class SelektError(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class GuestSession:
+    token: str
+    expires_in_s: float
+
+
+def error_detail(resp: httpx.Response) -> str:
+    """Short, untrusted-safe description of a Codeweavers error response.
+
+    Handles the API style ({"Error": {...}}), the Plutus login style
+    ({"Errors": [...]}) and plain-text bodies such as CloudFront's 429 request id.
+    """
+    try:
+        data = resp.json()
+    except ValueError:
+        text = resp.text.strip().replace("\n", " ")
+        return text[:200]
+    errors: list[Any] = []
+    if isinstance(data, dict):
+        if isinstance(data.get("Error"), dict):
+            errors.append(data["Error"])
+        if isinstance(data.get("Errors"), list):
+            errors.extend(e for e in data["Errors"] if isinstance(e, dict))
+    parts = []
+    for err in errors[:3]:
+        code = str(err.get("Code") or "").strip()
+        msg = str(err.get("TechnicalMessage") or err.get("UserMessage") or "").strip()
+        parts.append(f"code {code}: {msg}" if code else msg)
+    return "; ".join(p for p in parts if p)[:300]
 
 
 class SelektClient:
@@ -69,22 +104,31 @@ class SelektClient:
         except httpx.HTTPError as exc:
             raise SelektError(f"Netwerkfout naar Codeweavers: {exc.__class__.__name__}") from exc
 
+    async def new_guest_session(self) -> GuestSession:
+        """Ask Codeweavers for a fresh anonymous guest token."""
+        resp = await self._send("POST", "/api/guest/initialise/proposal", json={"ApiKey": None})
+        detail = error_detail(resp)
+        if resp.status_code != 200:
+            raise SelektError(f"Guest token ophalen mislukt (HTTP {resp.status_code}; {detail or 'geen details'}). {TOKEN_HINT}")
+        try:
+            data = resp.json()
+        except ValueError as exc:
+            raise SelektError(f"Guest token: geen JSON (HTTP 200; {detail}). {TOKEN_HINT}") from exc
+        token = (data.get("UserToken") or data.get("SessionToken")) if isinstance(data, dict) else None
+        if not isinstance(token, str) or not token:
+            raise SelektError(f"Guest token ontbreekt in antwoord ({detail or 'geen details'}). {TOKEN_HINT}")
+        expires_ms = (data.get("SessionExpiryDetails") or {}).get("ExpiresIn")
+        lifetime = expires_ms / 1000 if isinstance(expires_ms, (int, float)) and expires_ms > 0 else 1200.0
+        return GuestSession(token=token, expires_in_s=float(lifetime))
+
     async def _ensure_token(self, force: bool = False) -> str:
         async with self._token_lock:
             if not force and self._token and time.monotonic() < self._token_expires:
                 return self._token
-            resp = await self._send("POST", "/api/guest/initialise/proposal", json={"ApiKey": None})
-            if resp.status_code != 200:
-                raise SelektError(f"Guest token ophalen mislukt (HTTP {resp.status_code})")
-            data = resp.json()
-            token = data.get("UserToken") or data.get("SessionToken") if isinstance(data, dict) else None
-            if not isinstance(token, str) or not token:
-                raise SelektError("Guest token ontbreekt in antwoord")
-            expires_ms = (data.get("SessionExpiryDetails") or {}).get("ExpiresIn")
-            lifetime = expires_ms / 1000 if isinstance(expires_ms, (int, float)) and expires_ms > 0 else 1200
-            self._token = token
-            self._token_expires = time.monotonic() + max(30.0, lifetime - 60)
-            return token
+            session = await self.new_guest_session()
+            self._token = session.token
+            self._token_expires = time.monotonic() + max(30.0, session.expires_in_s - 60)
+            return session.token
 
     async def request(self, method: str, path: str, *, allow_404: bool = False, **kwargs: Any) -> Any:
         token = await self._ensure_token()
@@ -97,12 +141,7 @@ class SelektClient:
             if resp.status_code == 404 and allow_404:
                 return None
             if resp.status_code >= 400:
-                message = ""
-                try:
-                    message = str((resp.json().get("Error") or {}).get("TechnicalMessage") or "")[:300]
-                except (ValueError, AttributeError):
-                    pass
-                raise SelektError(f"HTTP {resp.status_code} op {path}: {message}".strip())
+                raise SelektError(f"HTTP {resp.status_code} op {path}: {error_detail(resp)}".strip())
             try:
                 return resp.json()
             except ValueError as exc:
