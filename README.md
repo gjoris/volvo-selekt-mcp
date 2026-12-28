@@ -49,10 +49,19 @@ The tools return Dutch messages and field values where they come from the site.
 
 ## Install
 
+From a clone:
+
 ```bash
+git clone https://github.com/gjoris/volvo-selekt-mcp.git ~/Development/volvo-selekt-mcp
 cd ~/Development/volvo-selekt-mcp
 uv sync
 claude mcp add --scope user volvo-selekt -- uv run --quiet --directory ~/Development/volvo-selekt-mcp volvo-selekt-mcp
+```
+
+Or straight from a GitHub release (no clone needed):
+
+```bash
+claude mcp add --scope user volvo-selekt -- uvx --from "git+https://github.com/gjoris/volvo-selekt-mcp@v1.0.0" volvo-selekt-mcp
 ```
 
 Environment variables (optional):
@@ -147,3 +156,13 @@ host `services.codeweavers.net` is separate and was not affected.
 
 Downloaded content is treated as untrusted data. It is parsed as JSON and HTML
 is reduced to text. Nothing from the API is executed.
+
+## Contributing and releases
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the way of working (TDD/BDD, 100 %
+coverage, commit style) and the release process. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE)
