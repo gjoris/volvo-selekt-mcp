@@ -50,9 +50,26 @@ Environment variables (optional):
 ## Tests
 
 ```bash
-uv run pytest                          # offline unit tests
+uv run pytest                                   # offline unit tests
+uv run pytest -m live                           # live contract tests against Codeweavers (~15 s)
 uv run python scripts/smoke_stdio.py --detail   # live: spawns server over stdio, EVs within 50 km of Berlaar
 ```
+
+The live contract tests (`tests/test_live.py`) check what the server depends on:
+
+- `test_guest_token_flow`: the guest token can still be fetched without credentials
+  and has a plausible lifetime.
+- One test per search facet (`Fuel`, `Models`, `OnTheRoadPriceBelow/Above`,
+  `RegistrationYearAbove`, `MileagesBelow`, `Location.Distance`): the facet must
+  lower `TotalResults` compared with an unfiltered search. The API ignores unknown
+  facet names silently (checked on 2026-12-28: a bogus facet returned 927 of 927
+  cars), so a renamed facet shows up here as "did not narrow results".
+- Postcode geocoding still resolves 2590 to Berlaar.
+
+When `test_guest_token_flow` fails, open selekt.volvocars.be in a browser with the
+developer tools open, and compare the request to `/api/guest/initialise/proposal`
+(body, headers) with `SelektClient.new_guest_session`. When a facet test fails,
+look up the new name in the `mapVehicle` function of the storefront's `main.*.js`.
 
 ## How the API works (as found on 2026-12-28)
 
@@ -80,14 +97,16 @@ host `services.codeweavers.net` is separate and was not affected.
 ## Fragile parts
 
 - **Token flow.** It is not a documented API. If Codeweavers starts requiring an
-  `ApiKey`, a captcha or a cookie for guest initialisation, everything breaks
-  with "Guest token ophalen mislukt". The token is refreshed one minute before
-  it expires and once more on any 401.
+  `ApiKey`, a captcha or a cookie for guest initialisation, everything breaks.
+  The error then names the HTTP status and the Codeweavers error code and message,
+  and points here. The token is refreshed one minute before it expires and once
+  more on any 401. `uv run pytest -m live` checks the flow.
 - **Codeweavers dependency.** The store reference, header names and request
   shape come from the minified storefront bundle. A redeploy can rename facets
-  (for example `MileagesBelow`) without notice. Unknown facet names are probably
-  ignored silently, so the API would return results without that filter. For
-  that reason the server checks price, km, year and radius again on its own side.
+  (for example `MileagesBelow`) without notice. Unknown facet names are ignored
+  silently, so the API would return results without that filter. The server
+  checks price, km, year and radius again on its own side, and the live contract
+  tests catch a renamed facet.
 - **Data quality** depends on each dealer: battery kWh is always empty, some
   dealers publish no equipment (flags then `null`), some put stock numbers in
   the version text, and WLTP is sometimes missing.
