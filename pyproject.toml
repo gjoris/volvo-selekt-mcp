@@ -3,6 +3,16 @@ name = "volvo-selekt-mcp"
 version = "0.1.0"
 description = "Read-only MCP server for Volvo Selekt Belgium used-car stock"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["mcp", "model-context-protocol", "volvo", "selekt", "used-cars", "belgium"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
 authors = [
     { name = "Geroen Joris", email = "geroen@gmail.com" }
 ]
@@ -11,6 +21,11 @@ dependencies = [
     "httpx>=0.29.0",
     "mcp[cli]>=2.4.1",
 ]
+
+[project.urls]
+Repository = "https://github.com/gjoris/volvo-selekt-mcp"
+Issues = "https://github.com/gjoris/volvo-selekt-mcp/issues"
+Changelog = "https://github.com/gjoris/volvo-selekt-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 volvo-selekt-mcp = "volvo_selekt_mcp.server:main"
