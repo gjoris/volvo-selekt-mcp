@@ -151,21 +151,18 @@ class SelektClient:
 
     async def request(self, method: str, path: str, *, allow_404: bool = False, **kwargs: Any) -> Any:
         token = await self._ensure_token()
-        for attempt in range(2):
-            headers = {"X-CW-CustomerToken": token}
-            resp = await self._send(method, path, headers=headers, **kwargs)
-            if resp.status_code == 401 and attempt == 0:
-                token = await self._ensure_token(force=True)
-                continue
-            if resp.status_code == 404 and allow_404:
-                return None
-            if resp.status_code >= 400:
-                raise SelektError(f"HTTP {resp.status_code} op {path}: {error_detail(resp)}".strip())
-            try:
-                return resp.json()
-            except ValueError as exc:
-                raise SelektError(f"Geen geldige JSON van {path}") from exc
-        raise SelektError("Authenticatie bleef mislukken")
+        resp = await self._send(method, path, headers={"X-CW-CustomerToken": token}, **kwargs)
+        if resp.status_code == 401:
+            token = await self._ensure_token(force=True)
+            resp = await self._send(method, path, headers={"X-CW-CustomerToken": token}, **kwargs)
+        if resp.status_code == 404 and allow_404:
+            return None
+        if resp.status_code >= 400:
+            raise SelektError(f"HTTP {resp.status_code} op {path}: {error_detail(resp)}".strip())
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise SelektError(f"Geen geldige JSON van {path}") from exc
 
     # ------------------------------------------------------------------ API calls
 

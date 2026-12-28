@@ -9,7 +9,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from .client import SelektClient, SelektError
+from .client import SelektClient
 from .parse import accessories_list, mark_duplicates, summarize_detail, summarize_result
 
 FUELS = {
@@ -113,8 +113,10 @@ async def search_cars(
     while len(cars) < max_results:
         body = {"Page": page, "ResultsPerPage": PAGE_SIZE, "SortBy": sort_by, "Filters": filters}
         data = await client().search(body)
-        total = data.get("TotalResults") if isinstance(data, dict) else None
-        results = data.get("Results") if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            break
+        total = data.get("TotalResults")
+        results = data.get("Results")
         if not results:
             break
         cars.extend(summarize_result(r) for r in results if isinstance(r, dict))
@@ -188,13 +190,6 @@ async def get_car(
     return detail
 
 
-
 def main() -> None:
-    try:
-        mcp.run("stdio")
-    except SelektError as exc:  # pragma: no cover
-        raise SystemExit(str(exc)) from exc
-
-
-if __name__ == "__main__":
-    main()
+    """Console entry point: serve the tools over stdio."""
+    mcp.run("stdio")
