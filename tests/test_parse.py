@@ -54,7 +54,7 @@ def test_summarize_result():
     assert car["town"] == "Mechelen"
     assert car["distance_km"] == 16.2
     assert car["ex30_type"]["type"] == "extended_range"
-    assert car["url"].startswith("https://selekt.volvocars.be/nl-BE/store/vehicles/")
+    assert car["url"].startswith("https://selekt.volvocars.be/nl-BE/store/all/vehicles/")
 
 
 def test_summarize_result_tolerates_garbage():

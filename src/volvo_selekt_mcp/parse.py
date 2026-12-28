@@ -12,7 +12,8 @@ from html.parser import HTMLParser
 from typing import Any
 
 SITE = "https://selekt.volvocars.be"
-VEHICLE_URL = SITE + "/nl-BE/store/vehicles/{hash}"
+# Angular route: <base href /nl-BE/store/> + <searchSlug>/vehicles/<hash>; default slug is "all".
+VEHICLE_URL = SITE + "/nl-BE/store/all/vehicles/{hash}"
 
 
 def _get(obj: Any, *path: str, default: Any = None) -> Any:
