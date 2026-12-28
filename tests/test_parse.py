@@ -135,3 +135,48 @@ def test_summarize_detail():
     assert detail["dealer_contact"] == {"email": "x@y.be"}
     assert "garantie" in detail["warranty"]["programme"]["text"]
     assert "distance_km" not in detail
+
+
+def test_tow_hitch_factory_wins_over_accessory_and_preparation():
+    from volvo_selekt_mcp.parse import equipment_flags as flags
+
+    assert flags([{"name": "Trekhaak met halfautomatische wegklapfunctie (als accessoire)", "source": "options"},
+                  {"name": "Volledig elektrische inklapbare trekhaak", "source": "options"}])["tow_hitch"] is True
+    assert flags([{"name": "Trekhaak achteraf gemonteerd", "source": "options"}])["tow_hitch"] == "als accessoire"
+    assert flags([{"name": "Voorbereiding voor montage trekhaak in accessoire", "source": "options"}])["tow_hitch"] == "voorbereiding"
+    assert flags([{"name": "Crochet d’attelage électrique pliable", "source": "options"}])["tow_hitch"] is True
+
+
+def test_tow_hitch_from_version_text():
+    from volvo_selekt_mcp.parse import tow_hitch_from_text
+
+    assert tow_hitch_from_text("Ultra Twin Motor ( 4x4 ) 6 PL + LUCHTVERING/B&W/TREKHAAK") is True
+    assert tow_hitch_from_text("Essential T2 Aut | Trekhaak | Getinte ramen") is True
+    assert tow_hitch_from_text("Plus + trekhaak (accessoire)") == "als accessoire"
+    assert tow_hitch_from_text("Plus Extended Range") is None
+    assert tow_hitch_from_text(None) is None
+
+
+def test_detail_uses_version_text_for_tow_hitch():
+    base = result(variant="Ultra Extended Range + luchtvering + electr trekhaak")
+    vdp = {"Vehicle": {"Details": {**base["Vehicle"], "Retailer": {}}, "StandardEquipment": [{"Name": "Warmtepomp"}]}}
+    detail = summarize_detail(vdp)
+    assert detail["flags"]["tow_hitch"] is True
+    assert detail["flags"]["evidence"]["tow_hitch"] == ["versie: Ultra Extended Range + luchtvering + electr trekhaak"]
+    assert detail["flags"]["heat_pump"] is True
+
+
+def test_detail_version_tow_hint_without_equipment_list():
+    base = result(variant="Plus + TREKHAAK")
+    detail = summarize_detail({"Vehicle": {"Details": {**base["Vehicle"], "Retailer": {}}}})
+    assert detail["flags"]["tow_hitch"] is True
+    assert detail["flags"]["heat_pump"] is None
+
+
+def test_search_result_tow_hint_from_version_and_options():
+    car = summarize_result(result(variant="T6 Recharge Plus Dark + TREKHAAK/B&W"))
+    assert car["tow_hitch_hint"] is True
+    raw = result()
+    raw["Vehicle"]["Physical"]["EquipmentOptions"] = [{"Name": "Trekhaak (als accessoire)", "IsStandard": False}]
+    assert summarize_result(raw)["tow_hitch_hint"] == "als accessoire"
+    assert summarize_result(result())["tow_hitch_hint"] is None
